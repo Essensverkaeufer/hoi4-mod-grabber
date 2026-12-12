@@ -30,11 +30,51 @@ class ModGrabber : Form
     Button btn;
     Label status;
     ProgressBar bar;
-    LinkLabel openLink;
+    LinkLabel openLink, pickLink;
 
     string toolDir = AppDomain.CurrentDomain.BaseDirectory;
-    string modRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                                  @"Paradox Interactive\Hearts of Iron IV\mod");
+    string modRoot; // null until found or picked
+
+    string ModFolderFile { get { return Path.Combine(toolDir, "modfolder.txt"); } }
+
+    // Saved choice first, then the usual Documents location (only if the game made it)
+    string FindModRoot()
+    {
+        try
+        {
+            if (File.Exists(ModFolderFile))
+            {
+                string saved = File.ReadAllText(ModFolderFile).Trim();
+                if (Directory.Exists(saved)) return saved;
+            }
+        }
+        catch { }
+        string game = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                                   @"Paradox Interactive\Hearts of Iron IV");
+        return Directory.Exists(game) ? Path.Combine(game, "mod") : null;
+    }
+
+    bool PickModRoot()
+    {
+        using (var dlg = new FolderBrowserDialog())
+        {
+            dlg.Description = "Select your HOI4 \"mod\" folder\n(usually Documents\\Paradox Interactive\\Hearts of Iron IV\\mod)";
+            dlg.ShowNewFolderButton = false;
+            if (modRoot != null && Directory.Exists(modRoot)) dlg.SelectedPath = modRoot;
+            if (dlg.ShowDialog(this) != DialogResult.OK) return false;
+
+            string p = dlg.SelectedPath;
+            // Picked the "Hearts of Iron IV" folder instead of "mod"? Use its mod folder.
+            if (!string.Equals(Path.GetFileName(p), "mod", StringComparison.OrdinalIgnoreCase)
+                && Directory.Exists(Path.Combine(p, "mod")))
+                p = Path.Combine(p, "mod");
+
+            modRoot = p;
+            try { File.WriteAllText(ModFolderFile, p); } catch { }
+            Status("Mod folder: " + p);
+            return true;
+        }
+    }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr SendMessage(IntPtr h, int msg, int w, string l);
@@ -90,11 +130,24 @@ class ModGrabber : Form
                                    LinkColor = Muted, ActiveLinkColor = Ink };
         openLink.LinkBehavior = LinkBehavior.HoverUnderline;
         openLink.LinkClicked += delegate {
+            if (modRoot == null && !PickModRoot()) return;
             Directory.CreateDirectory(modRoot);
             Process.Start("explorer.exe", "\"" + modRoot + "\"");
         };
 
-        Controls.AddRange(new Control[] { title, sub, txtId, txtUser, txtPass, txtCode, btn, bar, status, openLink });
+        pickLink = new LinkLabel { Text = "Change mod folder", AutoSize = true, Location = new Point(300, 258),
+                                   LinkColor = Muted, ActiveLinkColor = Ink };
+        pickLink.LinkBehavior = LinkBehavior.HoverUnderline;
+        pickLink.LinkClicked += delegate { PickModRoot(); };
+
+        Controls.AddRange(new Control[] { title, sub, txtId, txtUser, txtPass, txtCode, btn, bar, status, openLink, pickLink });
+
+        modRoot = FindModRoot();
+        if (modRoot == null)
+        {
+            status.ForeColor = Bad;
+            status.Text = "Couldn't find your HOI4 mod folder. Click \"Change mod folder\".";
+        }
 
         // Remember the username (never the password: SteamCMD keeps its own login token)
         try
@@ -102,7 +155,7 @@ class ModGrabber : Form
             if (File.Exists(UserFile))
             {
                 txtUser.Text = File.ReadAllText(UserFile).Trim();
-                if (txtUser.Text.Length > 0)
+                if (txtUser.Text.Length > 0 && modRoot != null)
                     status.Text = "Signed in as " + txtUser.Text + ". Just paste a link.";
             }
         }
@@ -145,6 +198,7 @@ class ModGrabber : Form
     {
         string id = ParseId(txtId.Text);
         if (id == null) { Status("That isn't a workshop link or ID.", Bad); return; }
+        if (modRoot == null && !PickModRoot()) { Status("Pick your HOI4 mod folder first.", Bad); return; }
         string user = txtUser.Text.Trim();
         string pass = txtPass.Text;
         string code = txtCode.Text.Trim();
